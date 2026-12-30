@@ -101,6 +101,8 @@ jobs:
         run: deno check supabase/functions/nf-email-api/index.ts
       - name: Testar destinatários e dados fictícios de homologação (sem envio)
         run: deno test supabase/functions/nf-email-api/recipients.test.ts supabase/functions/nf-email-api/simulation.test.ts supabase/functions/nf-email-api/webhook_validation.test.ts supabase/functions/nf-email-api/email_layout.test.ts
+      - name: Testar Edge MES manual restrita (sem integração real)
+        run: deno check supabase/functions/nf-mes-manual-ingest/index.ts && deno test supabase/functions/nf-mes-manual-ingest/handler.test.ts
       - name: Testar histórico de atrasos e cartões de Dashboard
         run: python -m scripts.test_nf_overdue_history
       - name: Validar integração
@@ -179,6 +181,10 @@ jobs:
         env:
           PGPASSWORD: regression-only
         run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d nfs_test -f scripts/test_nf_segunda_conferencia_mes.sql
+      - name: Validar overlay manual sem substituir cobertura integral
+        env:
+          PGPASSWORD: regression-only
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d nfs_test -f scripts/test_nf_mes_manual_overlay.sql
       - name: Validar horário de conferência XML no PostgreSQL descartável
         env:
           PGPASSWORD: regression-only
