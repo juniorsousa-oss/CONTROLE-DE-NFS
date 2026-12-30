@@ -21,8 +21,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
         "CARGA_INTEGRAL_OFICIAL_AUSENTE_OU_DEFASADA","CONTINUIDADE_HISTORICA_NAO_COMPROVADA",
         "EXTRACAO_MANUAL_SUPERADA","LIMITE_DE_CARGAS_MANUAIS"]);
       const reasons = Array.isArray(d.reasons) ? d.reasons.filter((x) => typeof x === "string" && reasonAllow.has(x)) : [];
-      return json({ status: d.status, reasons: reasons.length ? reasons : ["COBERTURA_NAO_COMPROVADA"],
-        continuity_missing: Number.isSafeInteger(d.continuity_missing) ? d.continuity_missing : 0 });
+      return json({ status: d.status, reasons: reasons.length ? reasons : ["COBERTURA_NAO_COMPROVADA"] });
     }
     if ((d.status !== "RECEBIDA" && d.status !== "JA_RECEBIDA") ||
         !Number.isSafeInteger(d.overlay_id) || d.somente_supressao !== true ||
