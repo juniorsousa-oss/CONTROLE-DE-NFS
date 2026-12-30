@@ -96,6 +96,8 @@ def excel_frame_rows():
                               (123, "ALFA COMPONENTES", 501),
                               (124, "BETA", 502)):
         cells = [None] * 31
+        # Data real, inclusive linha duplicada do mesmo fornecedor/TES.
+        cells[0] = "23/12/2026" if nf == 124 else "21/12/2026"
         cells[3] = nf
         cells[4] = "00031"
         cells[5] = supplier
@@ -126,6 +128,8 @@ normalized = read_pack({"rows": rows_excel})
 for result in (manual, normalized):
     assert len(result[result["numero_nf"] == "123"]) == 2, result
     assert result.columns.tolist() == ["numero_nf", "fornecedor_codigo", "fornecedor", "tes"]
+    assert result.attrs["sts_digitacao_max"] == "2026-12-23"
+    assert result.attrs["sts_digitacao_min"] == "2026-12-21"
     assert not tes_preenchida(result[result["numero_nf"] == "123"]["tes"].iloc[0])
     assert tes_preenchida(result[result["numero_nf"] == "123"]["tes"].iloc[1])
     assert verify(base, [{**r, "cnpj_resolvido": "11111111000191"} for r in
