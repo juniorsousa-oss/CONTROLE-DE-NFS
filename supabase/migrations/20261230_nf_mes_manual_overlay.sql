@@ -21,6 +21,10 @@ create table public.nf_mes_manual_overlay_itens (
 );
 create index nf_mes_manual_overlay_identidade on public.nf_mes_manual_overlay_itens(numero_nf,cnpj,serie,overlay_id);
 create index nf_mes_manual_overlay_data on public.nf_mes_manual_overlays(recebido_em desc);
+create table public.nf_mes_manual_ingest_attempts(recebido_em timestamptz not null default now());
+create index nf_mes_manual_ingest_attempts_data on public.nf_mes_manual_ingest_attempts(recebido_em);
+alter table public.nf_mes_manual_ingest_attempts enable row level security;
+revoke all on public.nf_mes_manual_ingest_attempts from public,anon,authenticated;
 alter table public.nf_mes_manual_overlays enable row level security;
 alter table public.nf_mes_manual_overlay_itens enable row level security;
 revoke all on public.nf_mes_manual_overlays,public.nf_mes_manual_overlay_itens from public,anon,authenticated;
@@ -50,6 +54,11 @@ begin
    return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('STATUS_PRE_NOTA_OU_NOTA_LANCADA_AUSENTE'));
  end if;
  perform pg_advisory_xact_lock(hashtext('nf_email_notificacoes'));
+ if (select count(*) from public.nf_mes_manual_ingest_attempts where recebido_em>now()-interval '1 hour')>=40
+    or (select count(*) from public.nf_mes_manual_ingest_attempts where recebido_em>now()-interval '24 hours')>=200
+ then return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('LIMITE_DE_CARGAS_MANUAIS'));end if;
+ delete from public.nf_mes_manual_ingest_attempts where recebido_em<now()-interval '2 days';
+ insert into public.nf_mes_manual_ingest_attempts default values;
  -- Only the actual, latest official extraction; never fall back from a
  -- partial/invalid official extraction to a preceding integral snapshot.
  select * into v_baseline from public.nf_mes_lancadas_cargas
