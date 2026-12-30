@@ -100,7 +100,7 @@ function cnpj(v:string){const s=v.trim();if(!/^[0-9./ -]+$/.test(s))return null;
 type Item={numero_nf:string|null,cnpj:string|null,serie:string|null,data_recebimento:string,status:string};
 export async function parseMesWorkbook(raw:Uint8Array){
  const files=await unzip(raw);
- let workbookSheets=0,relationships=0,workbookId="",worksheetId="";
+ let workbookSheets=0,relationships=0,workbookTypeOverrides=0,inertBinDefaults=0,workbookId="",worksheetId="";
  for(const [name,xml] of files){
   if(name==="xl/worksheets/sheet1.xml")continue;
   sax(xml,(tag,a)=>{
@@ -111,10 +111,22 @@ export async function parseMesWorkbook(raw:Uint8Array){
     relationships++;worksheetId=a.Id??"";
     if(!["/xl/worksheets/sheet1.xml","worksheets/sheet1.xml"].includes(a.Target??""))bad();
    }
-   if(name==="[Content_Types].xml"&&/macroEnabled|vbaProject/i.test(a.ContentType??""))bad();
+   if(name==="[Content_Types].xml"){
+    const type=a.ContentType??"";
+    // The real MES exporter declares an unused binary default, yet every
+    // ZIP member is XML and our fixed whitelist rejects any .bin members.
+    const inertBinDefault=tag==="Default"&&a.Extension==="bin"&&
+       type==="application/vnd.ms-excel.sheet.binary.macroEnabled.main";
+    if(inertBinDefault){ if(++inertBinDefaults>1)bad(); }
+    else if(/macroEnabled|vbaProject/i.test(type))bad();
+    if(tag==="Override"&&a.PartName==="/xl/workbook.xml"){
+     if(type!=="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")bad();
+     workbookTypeOverrides++;
+    }
+   }
   },noop,noop);
  }
- if(workbookSheets!==1||relationships!==1||!workbookId||workbookId!==worksheetId)bad();
+ if(workbookSheets!==1||relationships!==1||workbookTypeOverrides!==1||!workbookId||workbookId!==worksheetId)bad();
 
  let rowIndex=0,lastRow=0,lastCol=0,cellCol=0,cellType="",cellValue="",activeValue=false,valueSeen=false;
  let row:string[]|null=null,headerSeen=false,openCell=false,sheetData=0,inSheetData=false;
