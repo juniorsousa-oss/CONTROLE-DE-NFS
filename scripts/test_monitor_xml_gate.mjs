@@ -6,7 +6,12 @@ const code=readFileSync("supabase/functions/nf-xml-library-api/index.ts","utf8")
 let handler, traces=[];
 const key="0".repeat(20)+"55"+"0".repeat(22);
 const hash="a".repeat(64);
-const client={from(name){
+const client={rpc(name){
+ traces.push(name);
+ if(name==="nf_xml_monitor_touch")return Promise.resolve({data:"2026-12-30T13:00:00Z"});
+ if(name==="nf_xml_monitor_status_get")return Promise.resolve({data:"2026-12-29T13:00:00Z"});
+ throw Error("RPC not allowed");
+},from(name){
  traces.push(name);
  return {select(){return this},in(){return this},limit(){return Promise.resolve({data:[{chave:key,sha256:hash}]})},insert(){return Promise.resolve({data:[]})}};
 }};
@@ -23,12 +28,14 @@ for(const action of ["list","download","users","grant","match","buscar_avulso","
 }
 traces=[];
 let r=await call("monitor_check_existing",{items:[{chave:key,sha256:hash}]});
-assert.equal(r.status,200);assert.equal(r.body.data.results[0].status,"DUPLICADO");assert.deepEqual(traces,["nf_xml_documentos"]);
+assert.equal(r.status,200);assert.equal(r.body.data.results[0].status,"DUPLICADO");assert.deepEqual(traces,["nf_xml_documentos","nf_xml_monitor_touch"]);
 r=await call("monitor_check_existing",{items:[{chave:key,sha256:"b".repeat(64)}]});
 assert.equal(r.body.data.results[0].status,"CONFLITO");
 traces=[];r=await call("monitor_ingest",{filename:"a.pdf",raw_base64:"eA=="});
 assert.equal(r.status,400);assert.equal(traces.length,0);
 traces=[];r=await call("monitor_ingest",{filename:"a.xml",raw_base64:"eA=="});
 assert.equal(r.status,400);assert.deepEqual(traces,["nf_xml_importacoes"]);
-r=await call("monitor_check_existing",{items:[]});assert.equal(r.status,400);
+traces=[];r=await call("monitor_check_existing",{items:[]});assert.equal(r.status,400);assert.equal(traces.length,0);
+traces=[];r=await call("monitor_status",{source_key:"relatorio_geral"});
+assert.equal(r.status,200);assert.deepEqual(r.body.data,{last_checked_at:"2026-12-29T13:00:00Z"});assert.deepEqual(traces,["nf_xml_monitor_status_get"]);
 console.log("MONITOR_XML_UPLOAD_ONLY_OK");

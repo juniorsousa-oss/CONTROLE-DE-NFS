@@ -84,7 +84,7 @@ assert 'value = "Impressão Avulsa"' in app
 
 # Impressão avulsa não possui mais aba duplicada nem retorno à geração convencional.
 start = app.index('elif page == "Impressão Avulsa":')
-end = app.index('elif page == "Biblioteca XML":', start)
+end = app.index('elif page == "Configurações":', start)
 avulsa_page = app[start:end]
 assert 'nf_avulsa.render_page(' in avulsa_page
 assert 'st.tabs(' not in avulsa_page

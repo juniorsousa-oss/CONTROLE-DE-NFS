@@ -105,3 +105,5 @@ A API mantém uma carga ativa e o histórico de cargas no Supabase. O Controle d
 A nova carga é gerada automaticamente quando o Gestão de Entregas atualiza o Cronograma/MRP ou uma alteração operacional modifica o conjunto de OPs elegíveis.
 
 A alimentação do acervo XML foi centralizada em [Monitor de APIs](https://monitorapisetta.streamlit.app/) → Banco de Dados → Pré-notas, junto com MES e NF/STSUP01, sem login para incluir. Consulta, download e administração do acervo continuam privados. Os envios não substituem XMLs já armazenados. A vinculação operacional de XMLs aos lotes permanece neste aplicativo.
+
+O menu principal do Controle de NFs não exibe mais a Biblioteca XML. A consulta e gestão de permissões do acervo permanecem em Configurações → Consultar acervo XML e permissões, com autenticação original.
