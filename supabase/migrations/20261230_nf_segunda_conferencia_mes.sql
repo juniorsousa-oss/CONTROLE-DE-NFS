@@ -364,7 +364,7 @@ begin
     'quantidade',v_quant,'items',v_items,'data_local',v_dia
   );
 end;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.nf_email_piloto_claim(p_destinatarios text, p_cc text DEFAULT ''::text)
  RETURNS jsonb
@@ -489,7 +489,7 @@ begin
     'tipo_piloto',v_reason
   );
 end;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.nf_email_pulse()
  RETURNS bigint
@@ -571,5 +571,5 @@ begin
   ) into v_request;
   return v_request;
 end;
-$function$
+$function$;
 
