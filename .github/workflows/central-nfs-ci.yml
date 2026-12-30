@@ -152,3 +152,25 @@ jobs:
           path: .ci_reports/maintenance_audit.json
           if-no-files-found: warn
           retention-days: 14
+
+  validate-mes-sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: regression-only
+          POSTGRES_DB: nfs_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar segunda conferência no PostgreSQL descartável (sem envio)
+        env:
+          PGPASSWORD: regression-only
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d nfs_test -f scripts/test_nf_segunda_conferencia_mes.sql

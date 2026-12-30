@@ -2090,10 +2090,14 @@ def _extract_launch_report_cached(
     """Extrai STSUP01 completo, inclusive TES (AE), sem filtro de 30 dias/TES."""
     suffix = Path(name.lower()).suffix.lower()
     rows = []
+    digitacao = []
 
     def append_row(values):
         nf = normalized_nf(values[0])
         if nf:
+            parsed = _stsup01_operational_date(values[4])
+            if pd.notna(parsed):
+                digitacao.append(parsed.date())
             rows.append({
                 "numero_nf": nf,
                 "fornecedor_codigo": _supplier_code_norm(values[1]),
@@ -2110,7 +2114,7 @@ def _extract_launch_report_cached(
             for idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
                 if idx <= 2:
                     continue
-                append_row((row[3], row[4], row[5], _stsup01_tes_cell(row)))
+                append_row((row[3], row[4], row[5], _stsup01_tes_cell(row), row[0]))
         finally:
             wb.close()
     else:
@@ -2118,7 +2122,7 @@ def _extract_launch_report_cached(
         if temp.shape[1] < 13:
             raise ValueError("STSUP01 sem colunas mínimas de A até M.")
         for row in temp.itertuples(index=False, name=None):
-            append_row((row[3], row[4], row[5], _stsup01_tes_cell(row)))
+            append_row((row[3], row[4], row[5], _stsup01_tes_cell(row), row[0]))
 
     if not rows:
         return pd.DataFrame(
@@ -2126,7 +2130,7 @@ def _extract_launch_report_cached(
         )
     frame = pd.DataFrame(rows)
     frame["_supplier_norm"] = frame["fornecedor"].map(supplier_validation_name)
-    return (
+    result = (
         frame.drop_duplicates(
             ["numero_nf", "fornecedor_codigo", "_supplier_norm", "tes"],
             keep="last",
@@ -2134,6 +2138,9 @@ def _extract_launch_report_cached(
         .drop(columns="_supplier_norm")
         .reset_index(drop=True)
     )
+    result.attrs['sts_digitacao_max'] = max(digitacao).isoformat() if digitacao else None
+    result.attrs['sts_digitacao_min'] = min(digitacao).isoformat() if digitacao else None
+    return result
 
 
 @st.cache_data(show_spinner=False, max_entries=3)
@@ -4447,16 +4454,17 @@ def render_accounting_email_preview() -> None:
     st.caption(
         "Esta prévia considera NF-e de COMPRA DE MATERIA PRIMA ou "
         "EPI GERA ESTOQUE com 24h vencidas e ausência de lançamento "
-        "verificada no STSUP01. "
-        "Uma base antiga, sem verificação posterior ao vencimento, "
-        "não gera cobrança."
+        "verificada no STSUP01 e na segunda conferência do MES (Nota lançada). "
+        "A fotografia integral do MES deve ter sido extraída nos últimos 90 minutos. "
+        "O MES não confirma a escrituração fiscal do Protheus."
     )
     st.info(
         "PRODUÇÃO CONTROLADA PELO AGENDADOR DO SUPABASE. "
         "O envio automático ocorre em dias úteis, entre 07h e 18h "
         "(horário de Brasília), com limite de até 2 mensagens por dia. "
         "Somente versões novas e válidas do STSUP01 e NFs efetivamente "
-        "vencidas podem gerar cobranças. Sem pendências, não há disparo. "
+        "vencidas podem gerar cobranças, após a conferência atual do MES. "
+        "Sem pendências, com STSUP01 defasado ou sem cobertura integral recente, não há disparo. "
         "A homologação abaixo permanece isolada dos destinatários de produção."
     )
     st.markdown("#### HOMOLOGAÇÃO DE E-MAIL · DADOS FICTÍCIOS")
@@ -4582,7 +4590,33 @@ def render_accounting_email_preview() -> None:
                 st.error("Simulação não confirmada: " + str(exc))
 
     try:
+        segunda = db.rpc("nf_email_previa_segunda_conferencia", {}, timeout=20) or {}
+        mes_lancadas = sum(
+            row.get("status") == "NOTA_LANCADA_MES"
+            for row in segunda.get("resultados") or []
+        )
+        st.caption(
+            f"MES: {central_data.format_dt(segunda.get('extraido_em'))} · "
+            f"{segunda.get('total_origem') or 0} registros · "
+            f"{mes_lancadas} nota(s) identificada(s) como lançadas no MES, fora da cobrança."
+        )
+        st.caption(
+            "STSUP01 · corte real de digitação: "
+            + str(segunda.get("corte_stsup01") or "não aferido nesta versão")
+            + " · " + str(segunda.get("status_stsup01") or "").replace("_", " ")
+        )
+        if segunda.get("status") != "OK":
+            st.warning(
+                "COBRANÇA BLOQUEADA · CONFERÊNCIA DAS FONTES: "
+                + str(segunda.get("status") or "INDETERMINADA").replace("_", " ")
+            )
+            return
         tracking = launch_tracking_frame()
+        elegiveis = set(str(v) for v in segunda.get("elegiveis_ids") or [])
+        if not tracking.empty and "id" in tracking.columns:
+            tracking = tracking[tracking["id"].astype(str).isin(elegiveis)].copy()
+        elif not tracking.empty:
+            raise RuntimeError("Prévia sem identidade persistida; não é possível cruzar com o MES.")
         pendencias = preparar_cobrancas(tracking)
     except Exception as exc:
         st.error("Não foi possível preparar a prévia: " + str(exc))
@@ -4590,7 +4624,7 @@ def render_accounting_email_preview() -> None:
 
     st.metric("NFs ELEGÍVEIS PARA COBRANÇA", len(pendencias))
     if pendencias.empty:
-        st.success("Nenhuma NF vencida e verificada no STSUP01 para cobrar.")
+        st.success("Nenhuma NF elegível após a segunda conferência do MES.")
         return
 
     _setta_dataframe(pendencias, use_container_width=True, hide_index=True)
@@ -10560,6 +10594,7 @@ def _extract_launch_report_pack(pack: dict) -> pd.DataFrame:
     if raw_frame.shape[1] < 13:
         raise ValueError("STSUP01 normalizado sem colunas mínimas de A até M.")
     rows = []
+    digitacao = []
     for idx, row in enumerate(
         raw_frame.itertuples(index=False, name=None),
         start=1,
@@ -10568,6 +10603,9 @@ def _extract_launch_report_pack(pack: dict) -> pd.DataFrame:
             continue
         nf = normalized_nf(row[3])
         if nf:
+            parsed = _stsup01_operational_date(row[0])
+            if pd.notna(parsed):
+                digitacao.append(parsed.date())
             rows.append({
                 "numero_nf": nf,
                 "fornecedor_codigo": _supplier_code_norm(row[4]),
@@ -10581,12 +10619,15 @@ def _extract_launch_report_pack(pack: dict) -> pd.DataFrame:
         )
     frame = pd.DataFrame(rows)
     frame["_supplier_norm"] = frame["fornecedor"].map(supplier_validation_name)
-    return (
+    result = (
         frame.drop_duplicates(
             ["numero_nf", "fornecedor_codigo", "_supplier_norm", "tes"],
             keep="last",
         ).drop(columns="_supplier_norm").reset_index(drop=True)
     )
+    result.attrs['sts_digitacao_max'] = max(digitacao).isoformat() if digitacao else None
+    result.attrs['sts_digitacao_min'] = min(digitacao).isoformat() if digitacao else None
+    return result
 
 
 def _central_pre_notes_from_bytes(raw: bytes, name: str) -> pd.DataFrame:
@@ -10727,6 +10768,9 @@ def _sync_central_nfs_sources(force: bool = False) -> dict:
                     **mat_stats,
                     **nf_stats,
                     **impact_stats,
+                    "sts_source_token": token,
+                    "sts_digitacao_max": launch_report.attrs.get("sts_digitacao_max"),
+                    "sts_digitacao_min": launch_report.attrs.get("sts_digitacao_min"),
                 }
                 st.session_state.mrp_priority_files = (
                     f"API Gestão de Entregas · carga {api_carga.get('carga_id') or '-'}",
