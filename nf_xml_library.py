@@ -82,7 +82,7 @@ def _login_panel():
             st.session_state.pop("nf_xml_auto_signature",None)
             st.rerun()
         return True
-    st.info("Para importar e consultar XMLs, autentique-se com seu usuário SETTA. Somente usuários autorizados podem abrir documentos fiscais.")
+    st.info("Para consultar XMLs armazenados, autentique-se com seu usuário SETTA. Somente usuários autorizados podem abrir documentos fiscais.")
     with st.form("nf_xml_library_login"):
         username=st.text_input("USUÁRIO / E-MAIL SETTA")
         password=st.text_input("SENHA",type="password")
@@ -305,34 +305,12 @@ def _make_report(uploaded:list):
 
 def render_page():
     st.markdown("## BIBLIOTECA DE XMLs")
-    st.caption("CENTRAL SETTA · NF-e / CT-e · ARMAZENAMENTO PRIVADO · ALIMENTAÇÃO MANUAL E FUTURA API")
+    st.caption("CENTRAL SETTA · NF-e / CT-e · ARMAZENAMENTO PRIVADO")
+    st.info("O envio de XMLs foi centralizado no Monitor de APIs, em Banco de Dados → Pré-notas.")
+    st.link_button("ABRIR MONITOR DE APIs", "https://monitorapisetta.streamlit.app/", use_container_width=True)
     if not _login_panel():return
 
-    tab_upload,tab_documents,tab_access=st.tabs(["IMPORTAR XMLs","DOCUMENTOS ARMAZENADOS","PERMISSÕES"])
-    with tab_upload:
-        st.markdown("#### IMPORTAR PASTA OU ZIP")
-        st.caption("Selecione vários XMLs ou um ZIP. O sistema confere as chaves fiscais primeiro e envia somente arquivos novos. Cargas repetidas não substituem documentos já armazenados.")
-        with st.form("nf_xml_library_import_form",clear_on_submit=True):
-            uploads=st.file_uploader(
-                "XMLs NF-e / CT-e ou ZIP",type=["xml","zip"],
-                accept_multiple_files=True,key="nf_xml_library_files",
-            )
-            upload=st.form_submit_button("IMPORTAR PARA A BIBLIOTECA",type="primary",use_container_width=True)
-        if upload:
-            if not uploads:st.warning("Selecione ao menos um arquivo XML ou ZIP.")
-            else:
-                report=_make_report(uploads)
-                st.session_state.nf_xml_last_report=report
-                st.session_state.pop("nf_xml_library_index",None)
-                st.session_state.pop("nf_xml_auto_signature",None)
-        report=st.session_state.get("nf_xml_last_report")
-        if isinstance(report,pd.DataFrame) and not report.empty:
-            counts=report["RESULTADO"].value_counts().to_dict()
-            cols=st.columns(4)
-            for c,(key,title) in zip(cols,[("INCLUIDO","INCLUÍDOS"),("DUPLICADO","IGNORADOS · JÁ EXISTEM"),("CONFLITO","CONFLITOS"),("ERRO","FALHAS")]):
-                c.metric(title,int(counts.get(key,0)))
-            st.dataframe(report,hide_index=True,use_container_width=True,height=min(500,95+35*len(report)))
-            st.download_button("EXPORTAR RELATÓRIO DE IMPORTAÇÃO",report.to_csv(index=False,sep=";").encode("utf-8-sig"),"biblioteca_xml_importacao.csv","text/csv",use_container_width=True)
+    tab_documents,tab_access=st.tabs(["DOCUMENTOS ARMAZENADOS","PERMISSÕES"])
 
     with tab_documents:
         # O índice antigo retornava somente 300 registros e fazia parecer que

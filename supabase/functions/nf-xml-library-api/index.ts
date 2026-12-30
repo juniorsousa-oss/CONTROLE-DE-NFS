@@ -67,7 +67,13 @@ Deno.serve(async(req)=>{
  const api=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
  let body:any={};
  try{body=await req.json()}catch{return fail("JSON_INVALIDO")}
- const action=trim(body?.action),payload=body?.payload??{};
+
+ const requestedAction=trim(body?.action),payload=body?.payload??{};
+ // Aba livre do Monitor: somente preflight por chave/hash e inclusão. Não concede
+ // sessão, leitura, download, substituição, administração ou acesso às demais APIs.
+ const monitorUpload=requestedAction==="monitor_check_existing"||requestedAction==="monitor_ingest";
+ const action=monitorUpload?(requestedAction==="monitor_ingest"?"ingest":"check_existing"):requestedAction;
+
  try{
   if(action==="login"){
    const login=trim(payload.login),password=trim(payload.password);
@@ -95,8 +101,11 @@ Deno.serve(async(req)=>{
   // Serviço do aplicativo: consulta/leitura de XMLs sem login humano, restrita
   // às ações match/download. O token fica apenas no servidor Streamlit.
   const serviceToken=trim(payload.service_token);
-  let user="",profile="";
-  if(serviceToken){
+  let user:string|null="",profile="";
+  if(monitorUpload){
+   user=null;
+   profile="MONITOR_UPLOAD";
+  }else if(serviceToken){
    if(!["match","download","buscar_avulso","cte_avulso"].includes(action))return fail("SERVICE_ACTION_DENIED",403);
    if(serviceToken.length<50||serviceToken.length>200)return fail("SERVICE_TOKEN_INVALID",401);
    const hash=Array.from(
@@ -221,7 +230,7 @@ Deno.serve(async(req)=>{
    let info:ReturnType<typeof classify>;
    try{info=classify(bytes)}catch(e){
     const message=errText(e).slice(0,300);
-    await api.from("nf_xml_importacoes").insert({arquivo_nome:nome,resultado:"INVALIDO",mensagem:message,origem:"MANUAL",usuario_id:user});
+    await api.from("nf_xml_importacoes").insert({arquivo_nome:nome,resultado:"INVALIDO",mensagem:monitorUpload?"Monitor Pré-notas: "+message:message,origem:"MANUAL",usuario_id:user});
     return fail(message);
    }
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(x=>x.toString(16).padStart(2,"0")).join("");
@@ -229,21 +238,21 @@ Deno.serve(async(req)=>{
    if(existingError)return fail("ERRO_VERIFICACAO_DUPLICIDADE",500);
    if(previous){
     const resultado=previous.sha256===hash?"DUPLICADO":"CONFLITO";
-    await api.from("nf_xml_importacoes").insert({documento_id:previous.id,arquivo_nome:nome,resultado,mensagem:resultado==="CONFLITO"?"Mesma chave fiscal com conteúdo diferente; revisão manual obrigatória.":"Arquivo já cadastrado.",origem:"MANUAL",usuario_id:user});
+    await api.from("nf_xml_importacoes").insert({documento_id:previous.id,arquivo_nome:nome,resultado,mensagem:(monitorUpload?"Monitor Pré-notas: ":"")+(resultado==="CONFLITO"?"Mesma chave fiscal com conteúdo diferente; revisão manual obrigatória.":"Arquivo já cadastrado."),origem:"MANUAL",usuario_id:user});
     return json({ok:true,data:{resultado,chave:info.chave,tipo:info.tipo}});
    }
    const path=info.tipo+"/"+info.chave+".xml";
    const {error:uploadError}=await api.storage.from(SCOPE).upload(path,bytes,{contentType:"application/xml",upsert:false});
-   if(uploadError)return fail("FALHA_ARMAZENAMENTO_PRIVADO:"+uploadError.message,500);
+   if(uploadError)return fail(monitorUpload?"FALHA_ARMAZENAMENTO_PRIVADO":"FALHA_ARMAZENAMENTO_PRIVADO:"+uploadError.message,500);
    const {data:record,error:insertError}=await api.from("nf_xml_documentos").insert({
     ...info,arquivo_nome:nome,storage_path:path,sha256:hash,tamanho_bytes:bytes.length,origem:"MANUAL",importado_por:user
    }).select("id,chave,tipo").single();
    if(insertError){
     await api.storage.from(SCOPE).remove([path]);
     // Concorrência: nunca sobrescreve um XML sem análise explícita.
-    return fail("ERRO_DE_REGISTRO_OU_CHAVE_DUPLICADA:"+insertError.message,409);
+    return fail(monitorUpload?"ERRO_DE_REGISTRO_OU_CHAVE_DUPLICADA":"ERRO_DE_REGISTRO_OU_CHAVE_DUPLICADA:"+insertError.message,409);
    }
-   await api.from("nf_xml_importacoes").insert({documento_id:record.id,arquivo_nome:nome,resultado:"INCLUIDO",origem:"MANUAL",usuario_id:user});
+   await api.from("nf_xml_importacoes").insert({documento_id:record.id,arquivo_nome:nome,resultado:"INCLUIDO",mensagem:monitorUpload?"Monitor Pré-notas (acesso livre)":"",origem:"MANUAL",usuario_id:user});
    return json({ok:true,data:{resultado:"INCLUIDO",chave:info.chave,tipo:info.tipo}});
   }
   if(action==="buscar_avulso"){
@@ -339,5 +348,5 @@ Deno.serve(async(req)=>{
    return json({ok:true,data:{filename:record.arquivo_nome,raw_base64:btoa(bin)}});
   }
   return fail("ACAO_DESCONHECIDA",404);
- }catch(e){return fail("FALHA_BIBLIOTECA_XML:"+errText(e),500)}
+ }catch(e){return fail(monitorUpload?"FALHA_BIBLIOTECA_XML":"FALHA_BIBLIOTECA_XML:"+errText(e),500)}
 });

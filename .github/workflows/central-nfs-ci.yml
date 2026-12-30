@@ -53,6 +53,11 @@ jobs:
         run: python -m compileall -q nf_xml_library.py && python -m scripts.test_nf_xml_library
       - name: Testar pré-conferência e carga incremental dos XMLs
         run: python -m scripts.test_nf_xml_incremental
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Testar acesso público de inclusão fiscal sem acesso privado
+        run: node scripts/test_monitor_xml_gate.mjs
       - name: Testar fornecedor TOTVS e fallback XML seguro
         run: python -m scripts.test_nf_supplier_xml_fallback
       - name: Testar CT-e elegível, DACTE e conteúdo do ZIP final
