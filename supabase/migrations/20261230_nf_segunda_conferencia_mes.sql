@@ -193,7 +193,8 @@ begin
   with candidatas as (
     select p.id,public.nf_mes_numero_normalizado(p.numero_nf) nf,
       public.nf_mes_cnpj_normalizado(p.cnpj_fornecedor) cnpj,
-      public.nf_mes_numero_normalizado(p.serie) serie,p.enviado_em
+      public.nf_mes_numero_normalizado(p.serie) serie,p.enviado_em,
+      upper(trim(coalesce(p.empresa_sigla,''))) empresa_sigla
     from public.nf_processamentos p
     where p.enviado_em is not null
       and p.lancamento_verificado_em is not null
@@ -205,6 +206,7 @@ begin
   ),
   classificadas as (
     select p.id,case
+      when p.empresa_sigla <> 'SEN' then 'ESCOPO_MES_INDETERMINADO'
       when p.nf is null or p.cnpj is null then 'IDENTIDADE_NF_INCOMPLETA'
       when not v_fresca then 'AGUARDANDO_MES'
       when v_mes.extraido_em < public.nf_prazo_vencimento_24h(p.enviado_em)

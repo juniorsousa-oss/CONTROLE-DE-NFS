@@ -17,7 +17,7 @@ create table public.nf_email_notificacoes(id uuid primary key default gen_random
  source_version text,data_local date,status text,destinatarios text,cc text,qtd_nfs integer,nf_ids jsonb,
  iniciado_em timestamptz default now());
 create table public.nf_processamentos(id uuid primary key default gen_random_uuid(),
- numero_nf text,cnpj_fornecedor text,serie text,fornecedor_padrao text,natureza text,tipo_documento text,
+ numero_nf text,cnpj_fornecedor text,serie text,fornecedor_padrao text,natureza text,tipo_documento text,empresa_sigla text default 'SEN',
  enviado_em timestamptz,lancado_em timestamptz,lancamento_verificado_em timestamptz,
  lancamento_conferencia_pendente boolean,arquivo_final text,arquivo_original text);
 create function public.nf_eh_dia_util(p_data date) returns boolean language sql stable
@@ -51,7 +51,9 @@ values
  ('00903','12345678000190','1','Homônimo','COMPRA DE MATERIA PRIMA','NF-e',now()-interval '3 days',now()-interval '1 hour'),
  ('00904','12345678000190','1','Ausente','EPI GERA ESTOQUE','NF-e',now()-interval '3 days',now()-interval '1 hour'),
  ('00905','12345678000190','2','Outra série','EPI GERA ESTOQUE','NF-e',now()-interval '3 days',now()-interval '1 hour'),
- ('00906','12345678000190','1','Prazo posterior','COMPRA DE MATERIA PRIMA','NF-e',now()-interval '24 hours 5 minutes',now());
+ ('00906','12345678000190','1','Prazo posterior','COMPRA DE MATERIA PRIMA','NF-e',now()-interval '24 hours 5 minutes',now()),
+ ('00907','12345678000190','1','Outra empresa','COMPRA DE MATERIA PRIMA','NF-e',now()-interval '3 days',now()-interval '1 hour');
+update public.nf_processamentos set empresa_sigla='OUTRA' where numero_nf='00907';
 
 do $$
 declare
@@ -124,6 +126,8 @@ begin
   if v_count<>2 then raise exception 'Série ambígua: %',v;end if;
   select count(*) into v_count from jsonb_array_elements(v->'resultados') r where r->>'status'='MES_ANTERIOR_AO_PRAZO';
   if v_count<>1 then raise exception 'Prazo posterior à carga: %',v;end if;
+  select count(*) into v_count from jsonb_array_elements(v->'resultados') r where r->>'status'='ESCOPO_MES_INDETERMINADO';
+  if v_count<>1 then raise exception 'Escopo divergente: %',v;end if;
   v:=public.nf_email_claim('TESTE','teste@example.invalid','');
   if v->>'status'<>'PRONTO' or (v->>'quantidade')::int<>3 then raise exception 'Claim válido: %',v;end if;
   if not exists(select 1 from public.nf_email_notificacoes where modo='TESTE' and mes_carga_id=v_id
