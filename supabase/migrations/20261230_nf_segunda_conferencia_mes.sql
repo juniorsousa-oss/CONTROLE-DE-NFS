@@ -167,8 +167,13 @@ begin
 
   -- O corte real vem da coluna A do STSUP01 completo, e só tem significado
   -- se foi calculado para a versão atualmente sincronizada da fonte fiscal.
-  select version_token into v_fiscal_token from public.setta_consumer_sync_state
-   where consumer_key='controle_nfs' and source_key='nf' and status='ATUALIZADO';
+  select s.version_token into v_fiscal_token
+   from public.setta_consumer_sync_state s
+   join public.data_sources d on d.source_key=s.source_key
+     and d.last_update_at=s.source_updated_at
+     and split_part(s.version_token,'|',1)='v'||d.version::text
+     and d.status='ATUALIZADO'
+   where s.consumer_key='controle_nfs' and s.source_key='nf' and s.status='ATUALIZADO';
   select case when c.stats->>'sts_digitacao_max' ~ '^\d{4}-\d{2}-\d{2}$'
           then (c.stats->>'sts_digitacao_max')::date else null end into v_corte
     from public.nf_mrp_carga_atual c

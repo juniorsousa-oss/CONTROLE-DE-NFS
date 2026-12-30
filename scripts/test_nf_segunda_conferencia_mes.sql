@@ -8,7 +8,8 @@ create table vault.decrypted_secrets(name text,decrypted_secret text);
 create schema net;
 create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer)
  returns bigint language plpgsql as $$begin raise exception 'Envio externo proibido em teste';end;$$;
-create table public.setta_consumer_sync_state(consumer_key text,source_key text,version_token text,status text,synced_at timestamptz);
+create table public.setta_consumer_sync_state(consumer_key text,source_key text,version_token text,status text,synced_at timestamptz,source_updated_at timestamptz);
+create table public.data_sources(source_key text,version integer,last_update_at timestamptz,status text);
 create table public.nf_mrp_carga_atual(stats jsonb);
 create table public.nf_email_controle(singleton boolean,producao_ativa boolean,producao_inicio timestamptz,versao_baseline text,
  piloto_ativo boolean,piloto_inicio timestamptz,piloto_ate timestamptz,piloto_baseline text);
@@ -31,7 +32,8 @@ create function public.nf_dias_atraso_uteis(p_vencimento timestamptz,p_referenci
 \ir ../supabase/migrations/20261230_nf_segunda_conferencia_mes.sql
 
 insert into public.nf_email_controle values(true,true,now()-interval '7 days','v117',false,null,null,null);
-insert into public.setta_consumer_sync_state values('controle_nfs','nf','v118','ATUALIZADO',now()-interval '1 hour');
+insert into public.setta_consumer_sync_state values('controle_nfs','nf','v118','ATUALIZADO',now()-interval '1 hour',now()-interval '2 hours');
+insert into public.data_sources values('nf',118,now()-interval '2 hours','ATUALIZADO');
 insert into public.nf_mrp_carga_atual values(jsonb_build_object('sts_source_token','v118','sts_digitacao_max',
   ((now() at time zone 'America/Sao_Paulo')::date-7)::text));
 
@@ -112,6 +114,10 @@ begin
   v:=public.nf_email_segunda_conferencia(now());
   if v->>'status'<>'STSUP01_CORTE_NAO_AFERIDO' then raise exception 'Versão divergente: %',v;end if;
   update public.nf_mrp_carga_atual set stats=jsonb_build_object('sts_source_token','v118','sts_digitacao_max',v_previous::text);
+  update public.data_sources set version=119;
+  v:=public.nf_email_segunda_conferencia(now());
+  if v->>'status'<>'STSUP01_CORTE_NAO_AFERIDO' then raise exception 'Versão Central não integrada: %',v;end if;
+  update public.data_sources set version=118;
   v:=public.nf_email_segunda_conferencia(now());
   if v->>'status'<>'OK' or (v->>'quantidade_elegivel')::int<>3 then raise exception 'Segunda conferência válida: %',v;end if;
   select count(*) into v_count from jsonb_array_elements(v->'resultados') r where r->>'status'='SERIE_MES_AMBIGUA';
