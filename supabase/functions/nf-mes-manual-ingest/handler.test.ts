@@ -27,7 +27,7 @@ function row(i:number, cells:string[]){
 }
 function fixture(){
  return {
- "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+ "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>',
  "_rels/.rels":'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
  "xl/workbook.xml":'<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="NotasFiscais-Exportacao" sheetId="1" r:id="rId1"/></sheets></workbook>',
  "xl/_rels/workbook.xml.rels":'<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
@@ -63,6 +63,11 @@ Deno.test("malformed paths, ZIP/CRC, formulas, unknown statuses, extra sheet, DT
  const f=fixture(),variants:Uint8Array[]=[
   new Uint8Array([1,2,3]),
   zip({...f,"../escapa.xml":"<x/>"}),
+  zip({...f,"xl/vbaProject.bin":"unauthorized"}),
+  zip({...f,"[Content_Types].xml":f["[Content_Types].xml"].replace('spreadsheetml.sheet.main+xml','spreadsheetml.template.main+xml')}),
+  zip({...f,"[Content_Types].xml":f["[Content_Types].xml"].replace('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml','application/vnd.ms-excel.sheet.macroEnabled.main+xml')}),
+  zip({...f,"[Content_Types].xml":f["[Content_Types].xml"].replace('<Default Extension="bin"','<Override PartName="/xl/workbook.xml"')}),
+  zip({...f,"[Content_Types].xml":f["[Content_Types].xml"].replace(/<Override PartName="\/xl\/workbook.xml"[^>]+\/>/,'')}),
   zip({...f,"xl/worksheets/sheet1.xml":f["xl/worksheets/sheet1.xml"].replace("<v>000002</v>","<f>1+1</f><v>2</v>")}),
   zip({...f,"xl/worksheets/sheet1.xml":f["xl/worksheets/sheet1.xml"].replace("Nota cancelada","Alien")}),
   zip({...f,"xl/workbook.xml":f["xl/workbook.xml"].replace("</sheets>",'<sheet name="Extra" sheetId="2" r:id="rId2"/></sheets>')}),
