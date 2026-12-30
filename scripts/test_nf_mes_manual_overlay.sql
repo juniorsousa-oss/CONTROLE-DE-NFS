@@ -57,6 +57,26 @@ begin
   then raise exception 'Overlay liberou cobertura parcial: %',after_result;end if;
   r:=public.nf_registrar_mes_manual_overlay(repeat('b',64),raw_rows,3);
   if r->>'status'<>'COBERTURA_NAO_COMPROVADA' then raise exception 'Aceitou overlay sem integral';end if;
+  -- Outside automation hours, the newest integral is older than 90 min.
+  -- It validates historical continuity for manual upload/Pré-notas only.
+  update public.nf_mes_lancadas_cargas set extraido_em=extraido_em-interval '3 hours';
+  r:=public.nf_registrar_mes_lancadas(now()-interval '2 hours',repeat('d',64),true,
+      jsonb_build_array(jsonb_build_object('numero_nf','70000','cnpj','12345678000190','data_recebimento',d,'status','Nota lançada')),1);
+  raw_rows:=raw_rows||jsonb_build_array(jsonb_build_object('numero_nf','70003','cnpj','12345678000190','data_recebimento',d,'status','Aguardando suprimentos'));
+  r:=public.nf_registrar_mes_manual_overlay(repeat('e',64),raw_rows,4);
+  if r->>'status'<>'RECEBIDA' or (r->>'somente_supressao')::bool is not true then
+    raise exception 'A entrada manual noturna não foi aceita: %',r;end if;
+  after_result:=public.nf_email_segunda_conferencia(now());
+  if after_result->>'status'<>'CARGA_MES_DEFASADA' or (after_result->>'quantidade_elegivel')::int<>0 then
+    raise exception 'Entrada manual noturna liberou cobertura vencida: %',after_result;end if;
+  r:=public.nf_registrar_mes_lancadas(now()+interval '1 second',repeat('f',64),true,
+      jsonb_build_array(jsonb_build_object('numero_nf','70000','cnpj','12345678000190','data_recebimento',d,'status','Nota lançada')),1);
+  after_result:=public.nf_email_segunda_conferencia(now()+interval '2 seconds');
+  if not (after_result->'elegiveis_ids' ? a::text) then raise exception 'Overlay noturno sobrepôs nova fonte integral';end if;
+  -- Beyond seven days the evidence is too historical even for manual input.
+  update public.nf_mes_lancadas_cargas set extraido_em=extraido_em-interval '8 days';
+  r:=public.nf_registrar_mes_manual_overlay(repeat('0',64),raw_rows,4);
+  if r->>'status'<>'COBERTURA_NAO_COMPROVADA' then raise exception 'Aceitou referência histórica vencida';end if;
   if exists(select 1 from public.nf_processamentos where lancado_em is not null) then raise exception 'Overlay gravou escrituração';end if;
 end$$;
 
