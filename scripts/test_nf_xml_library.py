@@ -39,13 +39,18 @@ ast.parse(source)
 for expected in [
     'import nf_xml_library',
     'nf_xml_library.prefill_stage2(pending_base)',
-    '_NF_NAV_PAGES.append("Biblioteca XML")',
     'nf_xml_library.render_page()',
     'document_upload_cache = cached_documents',
 ]:
     assert expected in source, f"Não integrado: {expected}"
+assert '_NF_NAV_PAGES.append("Biblioteca XML")' not in source
+assert 'elif page == "Biblioteca XML":' not in source
+assert 'if value == "Biblioteca XML":' in source
+settings = source[source.index('elif page == "Configurações":'):]
+assert 'if st.toggle("Consultar acervo XML e permissões", key="nf_xml_settings_open"):' in settings
+assert 'nf_xml_library.render_page()' in settings
 for expected in [
-    'operahub_auth_user', 'nf_xml_permissoes',
+    'operahub_auth_user' , 'nf_xml_permissoes',
     'nf_xml_sessoes','XMLValidator.validate',
     'crypto.subtle.digest', 'api.storage.from(SCOPE).download',
     'Array.isArray', 'action==="match"',
@@ -87,4 +92,13 @@ assert 'IMPORTAR XMLs' not in scope
 assert 'file_uploader' not in scope
 assert 'https://monitorapisetta.streamlit.app/' in scope
 assert 'DOCUMENTOS ARMAZENADOS' in scope and 'PERMISSÕES' in scope
+from types import SimpleNamespace
+tree = ast.parse(source)
+nav = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_current_nf_page"][0]
+state={"_nf_sidebar_page":"Biblioteca XML"}
+env={"st":SimpleNamespace(session_state=state),"_NF_NAV_PAGES":["Dashboard","Pendências","Impressão Avulsa","Configurações"]}
+exec(compile(ast.Module(body=[nav],type_ignores=[]),"<nav>","exec"),env)
+assert env["_current_nf_page"]()=="Configurações" and state["nf_xml_settings_open"] is True
+state["_nf_sidebar_page"]="Dashboard"
+assert env["_current_nf_page"]()=="Dashboard"
 print("NFS_XML_LIBRARY_REGRESSION_OK")

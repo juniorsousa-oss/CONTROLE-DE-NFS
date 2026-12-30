@@ -11062,7 +11062,6 @@ _NF_NAV_PAGES = ["Dashboard"]
 if ENABLE_PENDING_REPORT:
     _NF_NAV_PAGES.append("Pendências")
 _NF_NAV_PAGES.append("Impressão Avulsa")
-_NF_NAV_PAGES.append("Biblioteca XML")
 _NF_NAV_PAGES.append("Configurações")
 
 
@@ -11099,6 +11098,12 @@ def _current_nf_page() -> str:
     if value == "Geração de Arquivos":
         value = "Impressão Avulsa"
         st.session_state["_nf_sidebar_page"] = value
+    if value == "Biblioteca XML":
+        # Migra sessões abertas na antiga página para Configurações, sem
+        # perder o acesso privado ao acervo, mas fora do menu principal.
+        value = "Configurações"
+        st.session_state["_nf_sidebar_page"] = value
+        st.session_state["nf_xml_settings_open"] = True
     if value not in _NF_NAV_PAGES:
         value = "Dashboard"
         st.session_state["_nf_sidebar_page"] = value
@@ -12732,10 +12737,6 @@ elif page == "Impressão Avulsa":
     )
 
 
-elif page == "Biblioteca XML":
-    nf_xml_library.render_page()
-
-
 elif page == "Configurações":
     st.markdown(
         '<div class="section-title">CONFIGURAÇÕES</div>',
@@ -12743,6 +12744,10 @@ elif page == "Configurações":
     )
     render_file_processing()
     render_accounting_email_preview()
+    # Consulta administrativa opcional; importar XMLs é exclusivo do Monitor.
+    # Não renderiza nem consulta o acervo até a solicitação do usuário.
+    if st.toggle("Consultar acervo XML e permissões", key="nf_xml_settings_open"):
+        nf_xml_library.render_page()
 
 
 st.markdown(f'<div class="footer">{cfg["footer"]}</div>', unsafe_allow_html=True)

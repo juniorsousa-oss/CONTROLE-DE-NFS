@@ -69,12 +69,17 @@ Deno.serve(async(req)=>{
  try{body=await req.json()}catch{return fail("JSON_INVALIDO")}
 
  const requestedAction=trim(body?.action),payload=body?.payload??{};
- // Aba livre do Monitor: somente preflight por chave/hash e inclusão. Não concede
+ // Aba livre do Monitor: preflight, inclusão e horário agregado. Não concede
  // sessão, leitura, download, substituição, administração ou acesso às demais APIs.
  const monitorUpload=requestedAction==="monitor_check_existing"||requestedAction==="monitor_ingest";
  const action=monitorUpload?(requestedAction==="monitor_ingest"?"ingest":"check_existing"):requestedAction;
 
  try{
+  if(action==="monitor_status"){
+   const {data,error}=await api.rpc("nf_xml_monitor_status_get");
+   if(error)return fail("CONFERENCIA_XML_INDISPONIVEL",503);
+   return json({ok:true,data:{last_checked_at:data??null}});
+  }
   if(action==="login"){
    const login=trim(payload.login),password=trim(payload.password);
    if(!login||!password)return fail("LOGIN_E_SENHA_OBRIGATORIOS");
@@ -218,6 +223,14 @@ Deno.serve(async(req)=>{
     chave,
     status:!existing.has(chave)?"NOVO":existing.get(chave)===sha256?"DUPLICADO":"CONFLITO",
    }));
+   // Só após consulta real e válida de chaves/hash; inclui lotes idênticos.
+   // Falha de metadado não interrompe o processamento fiscal existente.
+   if(monitorUpload){
+    try{
+     const {error:touchError}=await api.rpc("nf_xml_monitor_touch");
+     if(touchError)console.warn("MONITOR_XML_CONFERENCIA_HORARIO_PENDENTE");
+    }catch{console.warn("MONITOR_XML_CONFERENCIA_HORARIO_PENDENTE");}
+   }
    return json({ok:true,data:{results}});
   }
   if(action==="ingest"){
@@ -348,5 +361,5 @@ Deno.serve(async(req)=>{
    return json({ok:true,data:{filename:record.arquivo_nome,raw_base64:btoa(bin)}});
   }
   return fail("ACAO_DESCONHECIDA",404);
- }catch(e){return fail(monitorUpload?"FALHA_BIBLIOTECA_XML":"FALHA_BIBLIOTECA_XML:"+errText(e),500)}
+ }catch(e){return fail((monitorUpload||action==="monitor_status")?"FALHA_BIBLIOTECA_XML":"FALHA_BIBLIOTECA_XML:"+errText(e),500)}
 });
