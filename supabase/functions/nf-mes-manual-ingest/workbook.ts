@@ -93,7 +93,7 @@ function dateIso(value:string){
  const m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/.exec(value.trim());
  const iso=m?`${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`:/^\d{4}-\d{2}-\d{2}$/.test(value)?value:null;
  if(!iso)bad();const d=new Date(iso+"T00:00:00Z");
- if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==iso)bad();return iso;
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==iso)bad();return iso!;
 }
 const number=(v:string)=>/^[0-9]+$/.test(v.trim())?v.trim().replace(/^0+/,"")||null:null;
 function cnpj(v:string){const s=v.trim();if(!/^[0-9./ -]+$/.test(s))return null;const d=s.replace(/[^0-9]/g,"");return d.length===14&&d!=="0".repeat(14)?d:null;}
@@ -117,13 +117,13 @@ export async function parseMesWorkbook(raw:Uint8Array){
  if(workbookSheets!==1||relationships!==1||!workbookId||workbookId!==worksheetId)bad();
 
  let rowIndex=0,lastRow=0,lastCol=0,cellCol=0,cellType="",cellValue="",activeValue=false,valueSeen=false;
- let row:string[]|null=null,headerSeen=false,openCell=false,sheetData=0;
+ let row:string[]|null=null,headerSeen=false,openCell=false,sheetData=0,inSheetData=false;
  const result:Item[]=[];
  sax(files.get("xl/worksheets/sheet1.xml")!, (tag,a)=>{
-  if(tag==="sheetData")sheetData++;
+  if(tag==="sheetData"){if(inSheetData)bad();sheetData++;inSheetData=true;}
   if(tag==="autoFilter"||tag==="mergeCell"||tag==="tablePart")bad();
   if(tag==="row"){
-   if(row!==null||!/^\d+$/.test(a.r??""))bad();
+   if(!inSheetData||row!==null||!/^\d+$/.test(a.r??""))bad();
    rowIndex=Number(a.r);if(rowIndex!==lastRow+1||rowIndex>MAX_ROWS+1||a.hidden==="1"||a.hidden==="true")bad();
    row=Array(6).fill("");lastCol=0;lastRow=rowIndex;
   }
@@ -139,6 +139,7 @@ export async function parseMesWorkbook(raw:Uint8Array){
    if(activeValue||valueSeen)bad();activeValue=true;valueSeen=true;
   }
  },tag=>{
+  if(tag==="sheetData"){if(row!==null)bad();inSheetData=false;}
   if(tag==="v"||tag==="t")activeValue=false;
   if(tag==="c"){
    if(!row||!openCell)bad();
