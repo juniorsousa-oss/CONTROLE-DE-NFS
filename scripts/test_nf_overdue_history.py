@@ -9,6 +9,7 @@ import pandas as pd
 
 from nf_prazo_dashboard import (
     aplicar_historico_na_consulta,
+    aplicar_segunda_conferencia,
     cartoes_prazo_html,
     indexar_historico_ocorrencias,
     indexar_dias_atraso_comprovados,
@@ -69,6 +70,41 @@ inner_html = cartoes_prazo_html(1, 2, apenas_cartoes=True)
 assert inner_html.count('class="kpi-card"') == 2
 assert '<div class="nf-kpi-grid">' not in inner_html
 
+
+# A pendência fiscal e os dias permanecem, mas a ação de cobrar é condicionada
+# à mesma consulta do servidor usada para o envio.
+candidatas = pd.DataFrame([
+    {"id": "NF-1", "situacao": "LANÇAMENTO CONFIRMADO", "dias": 2},
+    {"id": "NF-2", "situacao": "ATRASADO - COBRAR LANÇAMENTO", "dias": 5},
+    {"id": "NF-3", "situacao": "ATRASADO - COBRAR LANÇAMENTO", "dias": 4},
+    {"id": "NF-4", "situacao": "ATRASADO - COBRAR LANÇAMENTO", "dias": 3},
+    {"id": "NF-5", "situacao": "ATRASADO - COBRAR LANÇAMENTO", "dias": 1},
+])
+consulta = {
+    "status": "OK", "elegiveis_ids": ["NF-3"],
+    "resultados": [
+        {"id": "NF-2", "status": "NOTA_LANCADA_MES"},
+        {"id": "NF-3", "status": "ELEGIVEL"},
+        {"id": "NF-4", "status": "SERIE_MES_AMBIGUA"},
+    ],
+}
+segundo = aplicar_segunda_conferencia(candidatas, "situacao", consulta)
+assert segundo.situacao.tolist() == [
+    "LANÇAMENTO CONFIRMADO",
+    "MES INDICA LANÇAMENTO - CONFERIR STSUP01",
+    "ATRASADO - COBRAR LANÇAMENTO",
+    "CONFERIR SÉRIE MES - NÃO COBRAR",
+    "CONFERÊNCIA DAS FONTES PENDENTE - NÃO COBRAR",
+]
+assert segundo.dias.tolist() == candidatas.dias.tolist()
+assert candidatas.situacao.eq("ATRASADO - COBRAR LANÇAMENTO").sum() == 4
+assert aplicar_segunda_conferencia(candidatas, "situacao", {}).situacao.str.endswith("- NÃO COBRAR").sum() == 4
+assert aplicar_segunda_conferencia(
+    candidatas, "situacao", {**consulta, "status": "STSUP01_DEFASADO"},
+).situacao.eq("ATRASADO - COBRAR LANÇAMENTO").sum() == 0
+assert "FISCAL · 0 A COBRAR" in cartoes_prazo_html(22, 134, cobraveis=0)
+assert "HISTÓRICO PERMANENTE" in cartoes_prazo_html(22, 134, cobraveis=0)
+
 app = (ROOT / "streamlit_app.py").read_text("utf-8")
 db = (ROOT / "db.py").read_text("utf-8")
 sql = (ROOT / "supabase/migrations/20261014_nf_prazo_atrasos_historico.sql").read_text("utf-8")
@@ -88,6 +124,8 @@ assert 'apenas_cartoes=True' in dashboard[:section_documents]
 assert dashboard.count('nf-kpi-grid nf-kpi-sent') == 1
 assert '.nf-kpi-grid.nf-kpi-sent{grid-template-columns:repeat(4,minmax(0,1fr))!important}' in app
 assert 'launch_tracking_frame(_tracking_source)' in dashboard[:section_documents]
+assert 'cobraveis=_cobraveis_count' in dashboard[:section_documents]
+assert 'finalized_records = aplicar_segunda_conferencia(' in dashboard[section_documents:]
 assert '.dt.tz_localize(TZ)' in dashboard[:section_documents]
 assert 'finalized_records = aplicar_historico_na_consulta(' in dashboard[section_documents:]
 assert '"historico_atraso_24h",' in app
