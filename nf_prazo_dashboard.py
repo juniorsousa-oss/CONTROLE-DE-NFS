@@ -77,12 +77,56 @@ def aplicar_historico_na_consulta(
     return view
 
 
+def aplicar_segunda_conferencia(
+    frame: pd.DataFrame, status_col: str, segunda: dict | None,
+) -> pd.DataFrame:
+    """Adapta apenas a apresentação de cobranças; não altera status fiscal/histórico.
+
+    Uma candidata só recebe a orientação de cobrar se estiver na lista
+    autorizada pela mesma consulta que protege o disparo no banco.
+    Falha, identidade ambígua ou ausência de dados bloqueiam cobrança manual.
+    """
+    view = frame.copy()
+    if status_col not in view.columns or view.empty:
+        return view
+    consulta = segunda or {}
+    por_id = {
+        str(row.get("id")): str(row.get("status") or "")
+        for row in consulta.get("resultados") or []
+        if isinstance(row, dict) and row.get("id")
+    }
+    elegiveis = {str(v) for v in consulta.get("elegiveis_ids") or []}
+    fonte_ok = consulta.get("status") == "OK"
+    ids = view.get("id", pd.Series("", index=view.index)).fillna("").astype(str)
+    vencidas = view[status_col].eq("ATRASADO - COBRAR LANÇAMENTO")
+    rotulos = {
+        "NOTA_LANCADA_MES": "MES INDICA LANÇAMENTO - CONFERIR STSUP01",
+        "SERIE_MES_AMBIGUA": "CONFERIR SÉRIE MES - NÃO COBRAR",
+        "IDENTIDADE_MES_INCOMPLETA": "CONFERIR IDENTIDADE MES - NÃO COBRAR",
+        "IDENTIDADE_NF_INCOMPLETA": "CONFERIR IDENTIDADE NF - NÃO COBRAR",
+        "ESCOPO_MES_INDETERMINADO": "CONFERIR EMPRESA MES - NÃO COBRAR",
+        "MES_ANTERIOR_AO_PRAZO": "AGUARDANDO MES APÓS PRAZO - NÃO COBRAR",
+        "AGUARDANDO_MES": "AGUARDANDO SEGUNDA CONFERÊNCIA MES - NÃO COBRAR",
+        "AGUARDANDO_STSUP01": "AGUARDANDO STSUP01 ATUALIZADO - NÃO COBRAR",
+    }
+    def apresentar(record_id):
+        estado = por_id.get(record_id, "")
+        if fonte_ok and record_id in elegiveis and estado == "ELEGIVEL":
+            return "ATRASADO - COBRAR LANÇAMENTO"
+        return rotulos.get(estado, "CONFERÊNCIA DAS FONTES PENDENTE - NÃO COBRAR")
+    if vencidas.any():
+        view.loc[vencidas, status_col] = ids.loc[vencidas].map(apresentar)
+    return view
+
+
 def cartoes_prazo_html(
     atual: int, historico: int | str, *, apenas_cartoes: bool = False,
+    cobraveis: int | None = None,
 ) -> str:
     """Mesmo componente visual de cartões já utilizado no Dashboard SETTA."""
+    delta_fiscal = "PENDÊNCIAS ATUAIS" if cobraveis is None else f"FISCAL · {int(cobraveis)} A COBRAR"
     cards = (
-        ("NFs VENCIDAS AGORA", int(atual), "PENDÊNCIAS ATUAIS", "#b45309", "#fef3c7"),
+        ("NFs VENCIDAS AGORA", int(atual), delta_fiscal, "#b45309", "#fef3c7"),
         ("NFs QUE JÁ ATRASARAM", historico, "HISTÓRICO PERMANENTE", "#475569", "#e2e8f0"),
     )
     pieces = []

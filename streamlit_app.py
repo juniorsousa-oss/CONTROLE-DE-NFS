@@ -114,6 +114,7 @@ from nf_prazo_dashboard import (
     indexar_historico_ocorrencias,
     indexar_dias_atraso_comprovados,
     aplicar_historico_na_consulta,
+    aplicar_segunda_conferencia,
     cartoes_prazo_html,
 )
 from nf_batch_display import add_cte_links_to_batch_view
@@ -4258,6 +4259,22 @@ def current_process_records_for_tests() -> pd.DataFrame:
     return enrich_cte_records_with_nf_data(frame)
 
 
+@st.cache_data(show_spinner=False, ttl=15, max_entries=1)
+def _cached_nf_segunda_conferencia() -> dict:
+    """A consulta é read-only; as telas reaproveitam uma fotografia curta."""
+    return db.rpc("nf_email_previa_segunda_conferencia", {}, timeout=12) or {}
+
+
+def _nf_segunda_conferencia_visual() -> dict:
+    if not SAVE_NF_HISTORY or not db.configured():
+        return {}
+    try:
+        return _cached_nf_segunda_conferencia()
+    except Exception:
+        # Não transformar falha de consulta em autorização para cobrança manual.
+        return {}
+
+
 def launch_tracking_frame(records: pd.DataFrame | None = None) -> pd.DataFrame:
     """Acompanha NF-e de matéria-prima no prazo de 24h excluindo finais de semana."""
     if not isinstance(records, pd.DataFrame):
@@ -4366,6 +4383,9 @@ def render_launch_tracking_panel(
     title: str = "",
 ) -> None:
     frame = launch_tracking_frame(records)
+    frame = aplicar_segunda_conferencia(
+        frame, "situacao_lancamento", _nf_segunda_conferencia_visual(),
+    )
     if title:
         st.markdown(f"#### {title.upper()}")
     if frame.empty:
@@ -11374,6 +11394,8 @@ if page == "Dashboard":
     # Reintroduzir TZ preserva o instante ao reutilizar a mesma regra de
     # acompanhamento da tela operacional; evita diferença de três horas.
     _overdue_count = 0
+    _cobraveis_count = 0
+    _segunda_dashboard = _nf_segunda_conferencia_visual()
     if not finalized_records.empty:
         _tracking_source = finalized_records.copy()
         for _tracking_col in (
@@ -11389,6 +11411,13 @@ if page == "Dashboard":
         if not _tracking_status.empty:
             _overdue_count = int(
                 _tracking_status["situacao_lancamento"]
+                .eq("ATRASADO - COBRAR LANÇAMENTO").sum()
+            )
+            _cobranca_visual = aplicar_segunda_conferencia(
+                _tracking_status, "situacao_lancamento", _segunda_dashboard,
+            )
+            _cobraveis_count = int(
+                _cobranca_visual["situacao_lancamento"]
                 .eq("ATRASADO - COBRAR LANÇAMENTO").sum()
             )
 
@@ -11429,10 +11458,29 @@ if page == "Dashboard":
             _overdue_count,
             len(_prazo_history) if _prazo_history_ok else "—",
             apenas_cartoes=True,
+            cobraveis=_cobraveis_count,
         )
         + '</div>',
         unsafe_allow_html=True,
     )
+
+    if _overdue_count:
+        _mes_confirmadas = sum(
+            r.get("status") == "NOTA_LANCADA_MES"
+            for r in _segunda_dashboard.get("resultados") or []
+        )
+        st.caption(
+            f"{_overdue_count} pendência(s) fiscal(is) · "
+            f"{_cobraveis_count} elegível(is) após dupla conferência · "
+            f"{_mes_confirmadas} com lançamento indicado no MES. "
+            "O status e o histórico fiscal do STSUP01 são preservados."
+        )
+        if _segunda_dashboard.get("status") != "OK":
+            st.warning(
+                "COBRANÇA BLOQUEADA · "
+                + str(_segunda_dashboard.get("status") or "CONFERÊNCIA DAS FONTES INDISPONÍVEL")
+                .replace("_", " ")
+            )
 
     st.markdown('<div class="topic-divider"></div>', unsafe_allow_html=True)
     section_band(
@@ -11540,6 +11588,11 @@ if page == "Dashboard":
             ) else 0
             for dt, status in zip(_deadline, _launch_status)
         ]
+        # A situação de cobrança é visual: os dias/pendência e histórico
+        # fiscais continuam sendo calculados antes da segunda conferência.
+        finalized_records = aplicar_segunda_conferencia(
+            finalized_records, "acompanhamento_lancamento", _segunda_dashboard,
+        )
 
         # O histórico segue na grade e no Excel; seus cartões estão no bloco
         # 01 · INDICADORES DO FLUXO com os demais indicadores operacionais.
