@@ -61,11 +61,13 @@ begin
  insert into public.nf_mes_manual_ingest_attempts default values;
  -- Only the actual, latest official extraction; never fall back from a
  -- partial/invalid official extraction to a preceding integral snapshot.
+ -- Manual input may validate continuity against a recent historical official
+ -- snapshot outside business hours. This never changes the independent
+ -- 90-minute / same-day coverage requirements of the actual charging gate.
  select * into v_baseline from public.nf_mes_lancadas_cargas
  where empresa='01' and filial='0201' order by extraido_em desc,id desc limit 1;
  if not found or not v_baseline.cobertura_integral
-   or v_baseline.extraido_em>now() or v_baseline.extraido_em<now()-interval '90 minutes'
-   or (v_baseline.extraido_em at time zone 'America/Sao_Paulo')::date<>(now() at time zone 'America/Sao_Paulo')::date
+   or v_baseline.extraido_em>now() or v_baseline.extraido_em<now()-interval '7 days'
    or (select count(*) from public.nf_mes_lancadas_itens where carga_id=coalesce(v_baseline.itens_carga_id,v_baseline.id))<>v_baseline.total_origem
  then return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('CARGA_INTEGRAL_OFICIAL_AUSENTE_OU_DEFASADA')); end if;
  -- Ensure all previous launched identities (even missing CNPJ, repeated
