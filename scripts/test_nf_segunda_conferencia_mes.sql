@@ -33,7 +33,7 @@ create function public.nf_dias_atraso_uteis(p_vencimento timestamptz,p_referenci
 
 insert into public.nf_email_controle values(true,true,now()-interval '7 days','v117',false,null,null,null);
 insert into public.setta_consumer_sync_state values('controle_nfs','nf','v118','ATUALIZADO',now()-interval '1 hour',now()-interval '2 hours');
-insert into public.data_sources values('nf',118,now()-interval '2 hours','ATUALIZADO');
+insert into public.data_sources select 'nf',118,source_updated_at,'ATUALIZADO' from public.setta_consumer_sync_state where source_key='nf';
 insert into public.nf_mrp_carga_atual values(jsonb_build_object('sts_source_token','v118','sts_digitacao_max',
   ((now() at time zone 'America/Sao_Paulo')::date-7)::text));
 
