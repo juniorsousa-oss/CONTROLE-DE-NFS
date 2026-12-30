@@ -8,6 +8,8 @@ create table public.nf_mes_lancadas_cargas (
   arquivo_sha256 text not null check (arquivo_sha256 ~ '^[0-9a-f]{64}$'),
   cobertura_integral boolean not null,
   total_origem integer not null check (total_origem > 0),
+  registros_sha256 text not null,
+  itens_carga_id bigint references public.nf_mes_lancadas_cargas(id),
   empresa text not null default '01' check (empresa = '01'),
   filial text not null default '0201' check (filial = '0201'),
   unique (extraido_em, arquivo_sha256)
@@ -23,6 +25,8 @@ create table public.nf_mes_lancadas_itens (
 );
 create index nf_mes_lancadas_itens_identidade
   on public.nf_mes_lancadas_itens(carga_id, numero_nf, cnpj, serie);
+create index nf_mes_lancadas_cargas_conteudo
+  on public.nf_mes_lancadas_cargas(registros_sha256,total_origem) where itens_carga_id is null;
 create index nf_mes_lancadas_cargas_extraido
   on public.nf_mes_lancadas_cargas(extraido_em desc,id desc);
 alter table public.nf_mes_lancadas_cargas enable row level security;
@@ -57,6 +61,8 @@ declare
   v_invalidos integer;
   v_sem_numero integer;
   v_cobertura boolean;
+  v_itens_carga bigint;
+  v_registros_sha256 text;
 begin
   if p_extraido_em is null or p_extraido_em > now() + interval '2 minutes'
       or p_extraido_em < now()-interval '7 days'
@@ -85,9 +91,20 @@ begin
                           or public.nf_mes_cnpj_normalizado(r->>'cnpj') is null)
     into v_sem_numero,v_invalidos from jsonb_array_elements(p_registros) r;
   v_cobertura := p_cobertura_integral and v_sem_numero=0;
+  -- Extrações frequentes do mesmo conteúdo normalizado preservam todas as observações
+  -- sem multiplicar milhares de linhas idênticas no banco. Comparamos
+  -- SHA-256 do conteúdo normalizado, inclusive quando o Excel gera um
+  -- arquivo com metadados diferentes. O hash do arquivo sempre é preservado.
+  v_registros_sha256 := encode(sha256(convert_to(p_registros::text,'UTF8')),'hex');
+  select id into v_itens_carga from public.nf_mes_lancadas_cargas
+    where registros_sha256=v_registros_sha256
+      and total_origem=p_total_origem and itens_carga_id is null
+    order by id limit 1;
   insert into public.nf_mes_lancadas_cargas
-   (extraido_em,arquivo_sha256,cobertura_integral,total_origem)
-   values(p_extraido_em,p_sha256,v_cobertura,p_total_origem) returning id into v_id;
+   (extraido_em,arquivo_sha256,cobertura_integral,total_origem,registros_sha256,itens_carga_id)
+   values(p_extraido_em,p_sha256,v_cobertura,p_total_origem,v_registros_sha256,v_itens_carga)
+   returning id into v_id;
+  if v_itens_carga is null then
   insert into public.nf_mes_lancadas_itens
     (carga_id,linha,numero_nf,cnpj,serie,data_recebimento)
   select v_id, ord::integer,
@@ -96,6 +113,7 @@ begin
     public.nf_mes_numero_normalizado(r->>'serie'),
     nullif(r->>'data_recebimento','')::date
   from jsonb_array_elements(p_registros) with ordinality t(r,ord);
+  end if;
   return jsonb_build_object('status','RECEBIDA','carga_id',v_id,
     'total_origem',p_total_origem,'identidades_incompletas',v_invalidos,
     'cobertura_integral',v_cobertura);
@@ -142,7 +160,7 @@ begin
     or (v_mes.extraido_em at time zone 'America/Sao_Paulo')::date
        <> (p_referencia at time zone 'America/Sao_Paulo')::date
   then v_status:='CARGA_MES_DEFASADA';
-  elsif (select count(*) from public.nf_mes_lancadas_itens i where i.carga_id=v_mes.id)
+  elsif (select count(*) from public.nf_mes_lancadas_itens i where i.carga_id=coalesce(v_mes.itens_carga_id,v_mes.id))
        <> v_mes.total_origem
   then v_status:='COBERTURA_MES_INCOMPLETA';
   else v_status:='OK'; v_fresca:=true; end if;
@@ -187,17 +205,17 @@ begin
       when v_mes.extraido_em < public.nf_prazo_vencimento_24h(p.enviado_em)
         then 'MES_ANTERIOR_AO_PRAZO'
       when exists(select 1 from public.nf_mes_lancadas_itens i
-        where i.carga_id=v_mes.id and i.numero_nf=p.nf and i.cnpj is null)
+        where i.carga_id=coalesce(v_mes.itens_carga_id,v_mes.id) and i.numero_nf=p.nf and i.cnpj is null)
         then 'IDENTIDADE_MES_INCOMPLETA'
       when exists(select 1 from public.nf_mes_lancadas_itens i
-        where i.carga_id=v_mes.id and i.numero_nf=p.nf and i.cnpj=p.cnpj
+        where i.carga_id=coalesce(v_mes.itens_carga_id,v_mes.id) and i.numero_nf=p.nf and i.cnpj=p.cnpj
           and i.serie is null)
         and (select count(distinct coalesce(public.nf_mes_numero_normalizado(q.serie),'?'))
           from public.nf_processamentos q where public.nf_mes_numero_normalizado(q.numero_nf)=p.nf
             and public.nf_mes_cnpj_normalizado(q.cnpj_fornecedor)=p.cnpj) > 1
         then 'SERIE_MES_AMBIGUA'
       when exists(select 1 from public.nf_mes_lancadas_itens i
-        where i.carga_id=v_mes.id and i.numero_nf=p.nf and i.cnpj=p.cnpj
+        where i.carga_id=coalesce(v_mes.itens_carga_id,v_mes.id) and i.numero_nf=p.nf and i.cnpj=p.cnpj
           and (i.serie=p.serie or i.serie is null or p.serie is null))
         then 'NOTA_LANCADA_MES'
       when v_fiscal_status <> 'ATUALIZADO' then 'AGUARDANDO_STSUP01'

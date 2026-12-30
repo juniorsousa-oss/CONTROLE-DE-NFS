@@ -93,6 +93,11 @@ begin
   if (v->>'identidades_incompletas')::int<>1 then raise exception 'Identidade ausente: %',v;end if;
   v:=public.nf_registrar_mes_lancadas(v_snap_time,repeat('e',64),true,v_rows,26);
   if v->>'status'<>'JA_RECEBIDA' or (v->>'carga_id')::bigint<>v_id then raise exception 'Reenvio não idempotente';end if;
+  v:=public.nf_registrar_mes_lancadas(v_snap_time+interval '1 second',repeat('e',64),true,v_rows,26);
+  if (select coalesce(itens_carga_id,id) from public.nf_mes_lancadas_cargas where id=(v->>'carga_id')::bigint)
+     <> (select coalesce(itens_carga_id,id) from public.nf_mes_lancadas_cargas where id=v_id)
+    then raise exception 'Extração idêntica deve compartilhar itens';end if;
+  v_id:=(v->>'carga_id')::bigint;
   v:=public.nf_email_segunda_conferencia(now());
   if v->>'status'<>'STSUP01_DEFASADO' or (v->>'quantidade_elegivel')::int<>0 then raise exception 'Fiscal defasado: %',v;end if;
   select count(*) into v_count from jsonb_array_elements(v->'resultados') r where r->>'status'='NOTA_LANCADA_MES';
