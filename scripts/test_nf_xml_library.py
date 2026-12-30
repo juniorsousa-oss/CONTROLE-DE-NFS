@@ -81,4 +81,10 @@ for expected in [
 ]:
     assert expected in api, f"Contagem/paginação não implementada no servidor: {expected}"
 
+page=next(n for n in ast.parse(ui).body if isinstance(n,ast.FunctionDef) and n.name=="render_page")
+scope=ast.unparse(page)
+assert 'IMPORTAR XMLs' not in scope
+assert 'file_uploader' not in scope
+assert 'https://monitorapisetta.streamlit.app/' in scope
+assert 'DOCUMENTOS ARMAZENADOS' in scope and 'PERMISSÕES' in scope
 print("NFS_XML_LIBRARY_REGRESSION_OK")

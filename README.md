@@ -103,3 +103,5 @@ A origem corresponde ao mesmo conjunto que antes era exportado manualmente:
 A API mantém uma carga ativa e o histórico de cargas no Supabase. O Controle de NFs usa a carga ativa como fonte principal e mantém o upload manual do relatório de Materiais apenas como contingência.
 
 A nova carga é gerada automaticamente quando o Gestão de Entregas atualiza o Cronograma/MRP ou uma alteração operacional modifica o conjunto de OPs elegíveis.
+
+A alimentação do acervo XML foi centralizada em [Monitor de APIs](https://monitorapisetta.streamlit.app/) → Banco de Dados → Pré-notas, junto com MES e NF/STSUP01, sem login para incluir. Consulta, download e administração do acervo continuam privados. Os envios não substituem XMLs já armazenados. A vinculação operacional de XMLs aos lotes permanece neste aplicativo.
