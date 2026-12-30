@@ -1,15 +1,16 @@
 -- Evidência manual MES: somente supressão, jamais cobertura integral.
--- O Monitor autenticado envia todas as linhas e o servidor verifica continuidade.
+-- Edge recebe XLSX bruto, extrai linhas, servidor verifica continuidade.
+-- recebido_em é observado no servidor. Não há hora confiável de extração no XLSX.
 create table public.nf_mes_manual_overlays (
   id bigint generated always as identity primary key,
-  extraido_em timestamptz not null,
   recebido_em timestamptz not null default now(),
   arquivo_sha256 text not null check (arquivo_sha256 ~ '^[0-9a-f]{64}$'),
   dados_sha256 text not null,
   baseline_carga_id bigint not null references public.nf_mes_lancadas_cargas(id),
   total_bruto integer not null check(total_bruto>0),
   total_lancadas integer not null check(total_lancadas>0),
-  unique(extraido_em,arquivo_sha256)
+  unique(arquivo_sha256),
+  unique(dados_sha256)
 );
 create table public.nf_mes_manual_overlay_itens (
   overlay_id bigint not null references public.nf_mes_manual_overlays(id) on delete cascade,
@@ -19,23 +20,20 @@ create table public.nf_mes_manual_overlay_itens (
   primary key(overlay_id,linha)
 );
 create index nf_mes_manual_overlay_identidade on public.nf_mes_manual_overlay_itens(numero_nf,cnpj,serie,overlay_id);
-create index nf_mes_manual_overlay_data on public.nf_mes_manual_overlays(extraido_em desc);
+create index nf_mes_manual_overlay_data on public.nf_mes_manual_overlays(recebido_em desc);
 alter table public.nf_mes_manual_overlays enable row level security;
 alter table public.nf_mes_manual_overlay_itens enable row level security;
 revoke all on public.nf_mes_manual_overlays,public.nf_mes_manual_overlay_itens from public,anon,authenticated;
 grant select,insert on public.nf_mes_manual_overlays,public.nf_mes_manual_overlay_itens to service_role;
 
 create function public.nf_registrar_mes_manual_overlay(
- p_extraido_em timestamptz,p_sha256 text,p_registros jsonb,p_total_origem integer
+ p_sha256 text,p_registros jsonb,p_total_origem integer
 ) returns jsonb language plpgsql security definer
 set search_path to 'public','pg_temp' as $$
 declare
  v_baseline record; v_overlay record; v_hash text; v_id bigint; v_lancadas integer; v_pre integer; v_missing integer;
 begin
- if p_extraido_em is null or p_extraido_em>now()+interval '2 minutes'
-   or p_extraido_em<now()-interval '90 minutes'
-   or (p_extraido_em at time zone 'America/Sao_Paulo')::date<>(now() at time zone 'America/Sao_Paulo')::date
-   or coalesce(p_sha256,'')!~'^[0-9a-f]{64}$'
+ if coalesce(p_sha256,'')!~'^[0-9a-f]{64}$'
    or p_total_origem is null or p_total_origem<2 or p_total_origem>100000
    or coalesce(jsonb_typeof(p_registros),'')<>'array'
  then raise exception 'MES_MANUAL_INVALIDO'; end if;
@@ -43,7 +41,7 @@ begin
  if exists(select 1 from jsonb_array_elements(p_registros) r where jsonb_typeof(r)<>'object'
     or coalesce(r->>'status','') not in ('Nota lançada','Pré-nota lançada','Nota cancelada','Aguardando pré-nota','Aguardando suprimentos')
     or coalesce(r->>'data_recebimento','')!~'^\d{4}-\d{2}-\d{2}$'
-    or (r->>'data_recebimento')::date>(p_extraido_em at time zone 'America/Sao_Paulo')::date
+    or (r->>'data_recebimento')::date>(now() at time zone 'America/Sao_Paulo')::date
     or (r->>'status' in ('Pré-nota lançada','Nota lançada') and public.nf_mes_numero_normalizado(r->>'numero_nf') is null))
  then raise exception 'MES_MANUAL_REGISTRO_INVALIDO'; end if;
  select count(*) filter(where r->>'status'='Nota lançada'),count(*) filter(where r->>'status'='Pré-nota lançada')
@@ -57,7 +55,7 @@ begin
  select * into v_baseline from public.nf_mes_lancadas_cargas
  where empresa='01' and filial='0201' order by extraido_em desc,id desc limit 1;
  if not found or not v_baseline.cobertura_integral
-   or v_baseline.extraido_em>p_extraido_em or v_baseline.extraido_em<now()-interval '90 minutes'
+   or v_baseline.extraido_em>now() or v_baseline.extraido_em<now()-interval '90 minutes'
    or (v_baseline.extraido_em at time zone 'America/Sao_Paulo')::date<>(now() at time zone 'America/Sao_Paulo')::date
    or (select count(*) from public.nf_mes_lancadas_itens where carga_id=coalesce(v_baseline.itens_carga_id,v_baseline.id))<>v_baseline.total_origem
  then return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('CARGA_INTEGRAL_OFICIAL_AUSENTE_OU_DEFASADA')); end if;
@@ -71,31 +69,34 @@ begin
           public.nf_mes_numero_normalizado(r->>'serie'),(r->>'data_recebimento')::date
    from jsonb_array_elements(p_registros) r
  ) missing;
+ if (select max((r->>'data_recebimento')::date) from jsonb_array_elements(p_registros) r)
+    < (select max(data_recebimento) from public.nf_mes_lancadas_itens where carga_id=coalesce(v_baseline.itens_carga_id,v_baseline.id))
+ then v_missing:=greatest(v_missing,1);end if;
  if v_missing>0 then
    return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('CONTINUIDADE_HISTORICA_NAO_COMPROVADA'),'continuity_missing',v_missing);
  end if;
- v_hash:=encode(sha256(convert_to(p_registros::text,'UTF8')),'hex');
- select * into v_overlay from public.nf_mes_manual_overlays where extraido_em=p_extraido_em and arquivo_sha256=p_sha256;
+ select encode(sha256(convert_to(jsonb_agg(r order by r::text)::text,'UTF8')),'hex') into v_hash from jsonb_array_elements(p_registros) r;
+ select * into v_overlay from public.nf_mes_manual_overlays where arquivo_sha256=p_sha256 or dados_sha256=v_hash order by id limit 1;
  if found then
    if v_overlay.dados_sha256<>v_hash then raise exception 'MES_MANUAL_HASH_CONFLITANTE';end if;
-   return jsonb_build_object('status','JA_RECEBIDA','overlay_id',v_overlay.id,'somente_supressao',true,'continuity_ok',true,'total_origem',v_overlay.total_lancadas);
- end if;
- if exists(select 1 from public.nf_mes_manual_overlays where extraido_em>p_extraido_em) then
-    return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('EXTRACAO_MANUAL_SUPERADA'));
+   if v_overlay.recebido_em<now()-interval '90 minutes' or v_overlay.recebido_em<v_baseline.extraido_em
+      or exists(select 1 from public.nf_mes_manual_overlays where recebido_em>v_overlay.recebido_em)
+   then return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('EXTRACAO_MANUAL_SUPERADA'));end if;
+   return jsonb_build_object('status','JA_RECEBIDA','overlay_id',v_overlay.id,'somente_supressao',true,'continuity_ok',true,'total_origem',v_overlay.total_lancadas,'recebido_em',v_overlay.recebido_em);
  end if;
  if (select count(*) from public.nf_mes_manual_overlays where recebido_em>now()-interval '1 hour')>=8
     or (select count(*) from public.nf_mes_manual_overlays where recebido_em>now()-interval '24 hours')>=64
  then return jsonb_build_object('status','COBERTURA_NAO_COMPROVADA','reasons',jsonb_build_array('LIMITE_DE_CARGAS_MANUAIS')); end if;
- insert into public.nf_mes_manual_overlays(extraido_em,arquivo_sha256,dados_sha256,baseline_carga_id,total_bruto,total_lancadas)
- values(p_extraido_em,p_sha256,v_hash,v_baseline.id,p_total_origem,v_lancadas) returning id into v_id;
+ insert into public.nf_mes_manual_overlays(arquivo_sha256,dados_sha256,baseline_carga_id,total_bruto,total_lancadas)
+ values(p_sha256,v_hash,v_baseline.id,p_total_origem,v_lancadas) returning id into v_id;
  insert into public.nf_mes_manual_overlay_itens(overlay_id,linha,numero_nf,cnpj,serie,data_recebimento)
  select v_id,ord::integer,public.nf_mes_numero_normalizado(r->>'numero_nf'),public.nf_mes_cnpj_normalizado(r->>'cnpj'),
  public.nf_mes_numero_normalizado(r->>'serie'),(r->>'data_recebimento')::date
  from jsonb_array_elements(p_registros) with ordinality t(r,ord) where r->>'status'='Nota lançada';
- return jsonb_build_object('status','RECEBIDA','overlay_id',v_id,'somente_supressao',true,'continuity_ok',true,'total_origem',v_lancadas);
+ return jsonb_build_object('status','RECEBIDA','overlay_id',v_id,'somente_supressao',true,'continuity_ok',true,'total_origem',v_lancadas,'recebido_em',now());
 end$$;
-revoke all on function public.nf_registrar_mes_manual_overlay(timestamptz,text,jsonb,integer) from public,anon,authenticated;
-grant execute on function public.nf_registrar_mes_manual_overlay(timestamptz,text,jsonb,integer) to service_role;
+revoke all on function public.nf_registrar_mes_manual_overlay(text,jsonb,integer) from public,anon,authenticated;
+grant execute on function public.nf_registrar_mes_manual_overlay(text,jsonb,integer) to service_role;
 
 -- This helper cannot return ELEGIVEL. New official integral observations
 -- supersede earlier manual overlays. Until then, any still-current positive
@@ -106,9 +107,9 @@ create function public.nf_mes_manual_overlay_status(p_nf text,p_cnpj text,p_seri
  with itens as (
   select i.* from public.nf_mes_manual_overlay_itens i
   join public.nf_mes_manual_overlays o on o.id=i.overlay_id
-  where o.extraido_em>=greatest(p_integral_em,p_limite,p_referencia-interval '90 minutes')
-    and o.extraido_em<=p_referencia
-    and (o.extraido_em at time zone 'America/Sao_Paulo')::date=(p_referencia at time zone 'America/Sao_Paulo')::date
+  where o.recebido_em>=greatest(p_integral_em,p_limite,p_referencia-interval '90 minutes')
+    and o.recebido_em<=p_referencia
+    and (o.recebido_em at time zone 'America/Sao_Paulo')::date=(p_referencia at time zone 'America/Sao_Paulo')::date
     and i.numero_nf=p_nf
  )
  select case
